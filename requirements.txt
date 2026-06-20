@@ -1,0 +1,9 @@
+huggingface-hub
+onnxruntime
+pillow
+numpy
+tqdm
+flask
+requests
+manga-ocr
+torchvision

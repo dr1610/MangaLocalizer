@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MangaLocalizer</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  {% set active = active_result %}
+  <main class="app-shell">
+    <aside class="control-panel">
+      <div class="brand">
+        <div>
+          <h1>MangaLocalizer</h1>
+          <p data-i18n="brandCopy">OCR, translate, edit, and preview manga pages locally.</p>
+        </div>
+        <div class="language-switch" aria-label="Display language">
+          <button type="button" data-lang-choice="en">EN</button>
+          <button type="button" data-lang-choice="ja">JA</button>
+        </div>
+      </div>
+
+      {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+      {% if status %}<div class="alert alert-status">{{ status }}</div>{% endif %}
+
+      <form id="process-form" method="post" enctype="multipart/form-data" class="stack">
+        <section class="panel">
+          <h2 data-i18n="input">Input</h2>
+          <label class="file-drop" id="file-drop">
+            <input id="images" type="file" name="images" accept=".jpg,.jpeg,.png,.webp" multiple>
+            <span data-i18n="dropImages">Drop manga images here</span>
+            <small data-i18n="chooseImages">or click to choose JPG / PNG / WEBP files.</small>
+          </label>
+          <div id="file-list" class="file-list"></div>
+        </section>
+
+        <section class="panel">
+          <h2 data-i18n="languages">Languages</h2>
+          <label>
+            <span data-i18n="sourceLanguage">Source language</span>
+            <select name="source_language">
+              {% for value, label in source_language_options %}
+                <option value="{{ value }}" {% if form.source_language == value %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>
+            <span data-i18n="targetLanguage">Target language</span>
+            <select name="target_language">
+              {% for value, label in target_language_options %}
+                <option value="{{ value }}" {% if form.target_language == value %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </section>
+
+        <section class="panel">
+          <h2 data-i18n="llm">LLM</h2>
+          <label>
+            <span data-i18n="provider">Provider</span>
+            <select id="llm-provider" name="llm_provider">
+              <option value="none" {% if form.llm_provider == "none" %}selected{% endif %}>None</option>
+              <option value="openai" {% if form.llm_provider == "openai" %}selected{% endif %}>OpenAI API</option>
+              <option value="gemini" {% if form.llm_provider == "gemini" %}selected{% endif %}>Gemini API</option>
+              <option value="ollama" {% if form.llm_provider == "ollama" %}selected{% endif %}>Local Ollama</option>
+            </select>
+          </label>
+
+          <label data-provider-field="api">
+            <span data-i18n="apiKey">API key</span>
+            <input type="password" name="api_key" data-i18n-placeholder="apiKeyPlaceholder" placeholder="Only used for this request">
+          </label>
+          <label data-provider-field="openai">
+            <span data-i18n="openaiModel">OpenAI model</span>
+            <input type="text" name="openai_model" value="{{ form.openai_model }}">
+          </label>
+          <label data-provider-field="gemini">
+            <span data-i18n="geminiModel">Gemini model</span>
+            <input type="text" name="gemini_model" value="{{ form.gemini_model }}">
+          </label>
+          <label data-provider-field="ollama">
+            <span data-i18n="localModel">Local model</span>
+            <select name="ollama_model">
+              {% for model in local_models %}
+                <option value="{{ model }}" {% if form.ollama_model == model %}selected{% endif %}>{{ model }}</option>
+              {% endfor %}
+            </select>
+            <small class="model-hint" data-i18n="localModelHint">Models found in D:\Ollama are listed here. Choose one before translating.</small>
+          </label>
+
+          <label class="check-line">
+            <input type="checkbox" name="enable_ocr" {% if form.enable_ocr %}checked{% endif %}>
+            <span data-i18n="runMangaOcr">Run MangaOCR</span>
+          </label>
+
+          <details class="model-details">
+            <summary data-i18n="preparedModels">Prepared local models</summary>
+            <p><strong>Installed:</strong> {{ installed_ollama_models|join(", ") if installed_ollama_models else "No installed Ollama models found" }}</p>
+            <p><strong>Recommended:</strong> {{ recommended_models|join(", ") if recommended_models else "No recommended models configured" }}</p>
+            <p><strong>NSFW local:</strong> {{ nsfw_models|join(", ") if nsfw_models else "No NSFW model candidates configured" }}</p>
+            <p><strong>GGUF:</strong> {{ local_file_models|join(", ") if local_file_models else "No GGUF files found under models/llm" }}</p>
+          </details>
+        </section>
+
+        <section class="panel progress-panel">
+          <h2 data-i18n="progress">Progress</h2>
+          <div class="progress-track"><div id="progress-bar" class="progress-bar" style="width:0%"></div></div>
+          <div class="progress-row">
+            <strong id="progress-percent">0%</strong>
+            <span id="progress-status" data-i18n="waitingForInput">Waiting for input</span>
+          </div>
+        </section>
+
+        <button class="primary-action" type="submit" data-i18n="translate">Translate</button>
+      </form>
+
+      <section class="panel compact">
+        <h2 data-i18n="existingJson">Existing JSON</h2>
+        <form method="post" class="inline-form">
+          <input type="hidden" name="action" value="load_edit">
+          <select name="json_name" required>
+            {% for item in json_files %}
+              <option value="{{ item }}">{{ item }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" data-i18n="load">Load</button>
+        </form>
+      </section>
+
+      <form method="post">
+        <button class="ghost-action" type="submit" name="action" value="reset_page" data-i18n="resetPage">Reset page</button>
+      </form>
+    </aside>
+
+    <section class="editor-panel">
+      <section class="panel preview-panel main-preview-panel">
+        <div class="panel-title">
+          <div>
+            <h2 data-i18n="translatedImage">Translated Image</h2>
+            {% if active %}<span>{{ active.json_name }}</span>{% endif %}
+          </div>
+          {% if active %}<span>{{ active.count }} detections</span>{% endif %}
+        </div>
+        {% if active %}
+          {% set preview_url = active.final_url or active.preview_url or active.clean_url or active.image_url or active.source_image_url %}
+          {% if preview_url %}
+            <div class="image-stage main-image-stage">
+              <img src="{{ preview_url }}" alt="Translated manga preview">
+            </div>
+          {% else %}
+            <div class="empty-state"><span data-i18n="previewUnavailable">Preview image is not available yet.</span></div>
+          {% endif %}
+        {% else %}
+          <div class="empty-state"><span data-i18n="translatedPreviewHere">The translated preview will appear here.</span></div>
+        {% endif %}
+      </section>
+    </section>
+
+    <aside class="image-panel">
+      <section class="panel page-panel">
+        <div class="panel-title">
+          <div>
+            <h2>{% if active %}{{ active.input_name }}{% else %}<span data-i18n="noPageLoaded">No page loaded</span>{% endif %}</h2>
+            <span>{{ active.count if active else 0 }} detections</span>
+          </div>
+        </div>
+
+        {% if results %}
+          <div class="page-list image-page-list">
+            {% for item in results %}
+              {% if item.error %}
+                <div class="page-list-item is-error">
+                  <strong>{{ item.input_name }}</strong>
+                  <span>{{ item.error }}</span>
+                </div>
+              {% else %}
+                <form method="post" class="page-list-form">
+                  <input type="hidden" name="action" value="load_edit">
+                  <input type="hidden" name="json_name" value="{{ item.json_name }}">
+                  <button type="submit" class="page-list-item {% if active and active.json_name == item.json_name %}is-active{% endif %}">
+                    <strong>{{ item.input_name }}</strong>
+                    <span>{{ item.count }} detections</span>
+                  </button>
+                </form>
+              {% endif %}
+            {% endfor %}
+          </div>
+        {% endif %}
+      </section>
+
+      <section class="panel operation-panel">
+        <div class="panel-title">
+          <h2 data-i18n="pageControls">Page Controls</h2>
+        </div>
+        {% if active %}
+          <form method="post" class="retranslate-form">
+            <input type="hidden" name="action" value="retranslate_page">
+            <input type="hidden" name="json_name" value="{{ active.json_name }}">
+            <input type="hidden" name="source_language" value="{{ form.source_language }}">
+            <input type="hidden" name="target_language" value="{{ form.target_language }}">
+            <input type="hidden" name="llm_provider" value="{{ form.llm_provider }}">
+            <input type="hidden" name="openai_model" value="{{ form.openai_model }}">
+            <input type="hidden" name="gemini_model" value="{{ form.gemini_model }}">
+            <input type="hidden" name="ollama_model" value="{{ form.ollama_model }}">
+            <input type="hidden" name="api_key" value="">
+            {% for item in active.detections %}
+              <input type="hidden" name="edited_text_{{ loop.index0 }}" value="{{ item.edited_text or item.translated_text or '' }}">
+            {% endfor %}
+            <button class="primary-action" type="submit" data-i18n="retranslate">Retranslate</button>
+          </form>
+          <div class="image-actions control-downloads">
+            {% if active.final_url %}<a href="{{ active.final_url }}" download data-i18n="downloadFinal">Download final</a>{% endif %}
+            {% if active.clean_url %}<a href="{{ active.clean_url }}" download data-i18n="downloadClean">Download clean</a>{% endif %}
+            {% if active.image_url %}<a href="{{ active.image_url }}" download data-i18n="downloadDetected">Download detected</a>{% endif %}
+            {% if active.download_url %}<a href="{{ active.download_url }}" data-i18n="zip">ZIP</a>{% endif %}
+            {% if active.source_text_url %}<a href="{{ active.source_text_url }}" data-i18n="sourceTxt">Source TXT</a>{% endif %}
+            {% if active.translation_text_url %}<a href="{{ active.translation_text_url }}" data-i18n="translationTxt">Translation TXT</a>{% endif %}
+          </div>
+          <details class="adjust-drawer" open>
+            <summary data-i18n="translationAdjustments">Translation Adjustments</summary>
+            {{ edit_table(active)|safe }}
+          </details>
+          <details class="json-drawer">
+            <summary data-i18n="detectionsJson">detections.json</summary>
+            <pre>{{ active.json_text }}</pre>
+          </details>
+        {% else %}
+          <div class="empty-state"><span data-i18n="uploadOrLoad">Upload a page or load an existing JSON to begin.</span></div>
+        {% endif %}
+      </section>
+    </aside>
+  </main>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
